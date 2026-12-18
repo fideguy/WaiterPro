@@ -66,9 +66,9 @@ class MainActivity : ComponentActivity() {
             val add = { nav.navigate("edit/0") }
             composable("home") { Catalog("Waiter PRO", dishes, cats, true, open, add) }
             composable("menu") { Catalog("Меню", dishes, cats, false, open, add) }
-            composable("cards") { Soon("Флеш-карты появятся на этапе 4") }
+            composable("cards") { Cards(dishes, vm) }
             composable("tests") { Soon("Тестирование появится на этапе 5") }
-            composable("profile") { Soon("Резервные копии появятся на этапе 7") }
+            composable("profile") { Profile(vm) }
             composable("dish/{id}") { entry ->
                 val d = dishes.find { it.id == entry.arguments?.getString("id")?.toLong() }
                 if (d != null) Details(d, { nav.navigate("edit/${d.id}") }, { nav.popBackStack(); vm.delete(d) })
@@ -191,3 +191,70 @@ class MainActivity : ComponentActivity() {
 
 @Composable fun Fld(f: MutableList<String>, i: Int, m: Modifier = Modifier.fillMaxWidth()) =
     OutlinedTextField(f[i], { f[i] = it }, m, label = { Text(Dish.labels[i]) })
+
+data class Fc(val dish: Dish, val type: Int) { val cid get() = "${dish.id}:$type" }
+
+fun deck(dishes: List<Dish>) = dishes.flatMap { d -> buildList {
+    if (d.ingredients.isNotBlank()) { add(Fc(d, 0)); add(Fc(d, 2)) }
+    if (d.photos.isNotBlank()) add(Fc(d, 1))
+} }
+
+@Composable fun Cards(dishes: List<Dish>, vm: MenuViewModel) {
+    val prog by vm.progress.collectAsState()
+    var queue by remember { mutableStateOf<List<Fc>?>(null) }
+    var shown by remember { mutableStateOf(false) }
+    val all = deck(dishes); val now = System.currentTimeMillis()
+    val due = all.filter { (prog[it.cid]?.due ?: 0L) <= now }
+    val q = queue
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        if (q == null) {
+            Text("Флеш-карты", style = MaterialTheme.typography.headlineMedium)
+            Text("Всего карточек: ${all.size}. К повторению: ${due.size}")
+            Button({ queue = due.sortedByDescending { prog[it.cid]?.misses ?: 0 }; shown = false }, Modifier.fillMaxWidth(), enabled = due.isNotEmpty()) { Text("Учить: к повторению") }
+            OutlinedButton({ queue = all.shuffled(); shown = false }, Modifier.fillMaxWidth(), enabled = all.isNotEmpty()) { Text("Все карточки") }
+            Text("Карточки строятся из меню сами. Нужны блюда с составом или фото.")
+        } else if (q.isEmpty()) {
+            Text("Сессия завершена", style = MaterialTheme.typography.headlineMedium)
+            Button({ queue = null }) { Text("Назад") }
+        } else {
+            val c = q.first(); val d = c.dish
+            Text("Осталось: ${q.size}")
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                    Text(if (c.type == 0) "Вспомните состав и особенности" else "Что это за блюдо?", color = MaterialTheme.colorScheme.primary)
+                    when (c.type) {
+                        0 -> Text(d.name, style = MaterialTheme.typography.headlineSmall)
+                        1 -> AsyncImage(File(d.photos.lines().first { it.isNotBlank() }), null, Modifier.fillMaxWidth().height(260.dp), contentScale = ContentScale.Crop)
+                        else -> Text(d.ingredients, style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (shown) {
+                        HorizontalDivider()
+                        if (c.type == 0) Dish.labels.zip(d.fields()).filterIndexed { i, p -> i in listOf(1, 2, 3, 4, 6, 8, 9) && p.second.isNotBlank() }
+                            .forEach { (l, v) -> Text("$l: $v") }
+                        else Text(d.name, style = MaterialTheme.typography.headlineSmall)
+                    }
+                }
+            }
+            if (!shown) Button({ shown = true }, Modifier.fillMaxWidth()) { Text("Показать ответ") }
+            else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                listOf("Не знаю", "Сложно", "Знаю").forEachIndexed { g, t ->
+                    FilledTonalButton({ vm.grade(c.cid, g); queue = if (g == 0) q.drop(1) + c else q.drop(1); shown = false }, Modifier.weight(1f)) { Text(t) }
+                }
+            }
+            TextButton({ queue = null; shown = false }) { Text("Завершить") }
+        }
+    }
+}
+
+@Composable fun Profile(vm: MenuViewModel) {
+    val msg by vm.msg.collectAsState()
+    val exp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u -> if (u != null) vm.exportMenu(u) }
+    val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importMenu(u) }
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        Text("Профиль", style = MaterialTheme.typography.headlineMedium)
+        Button({ exp.launch("waiter-pro-menu.zip") }, Modifier.fillMaxWidth()) { Text("Экспорт меню (с фото)") }
+        OutlinedButton({ imp.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Импорт меню из файла") }
+        msg?.let { Text(it) }
+        Text("При импорте блюда добавляются к текущим; совпадающие (категория и название) пропускаются.")
+    }
+}
