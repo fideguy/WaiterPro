@@ -20,6 +20,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import java.io.File
 import androidx.compose.ui.platform.LocalContext
@@ -27,16 +29,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.*
 
+val Light = lightColorScheme(primary = Color(0xFF2F5D50), onPrimary = Color.White, primaryContainer = Color(0xFFD6E8E0),
+    onPrimaryContainer = Color(0xFF12302A), secondary = Color(0xFF8A6A3B), secondaryContainer = Color(0xFFEFE2CC),
+    background = Color(0xFFF6F3EE), surface = Color(0xFFF6F3EE), surfaceVariant = Color(0xFFE9E4DA), onSurface = Color(0xFF1D2321))
+val Dark = darkColorScheme(primary = Color(0xFF8CC3AE), onPrimary = Color(0xFF0E2A22), primaryContainer = Color(0xFF234A3E),
+    onPrimaryContainer = Color(0xFFD6E8E0), secondary = Color(0xFFD2B27A), secondaryContainer = Color(0xFF4A3D24),
+    background = Color(0xFF14181A), surface = Color(0xFF14181A), surfaceVariant = Color(0xFF232B2E), onSurface = Color(0xFFE4E8E6))
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val dark = isSystemInDarkTheme()
-            val ctx = LocalContext.current
-            val colors = if (Build.VERSION.SDK_INT >= 31) {
-                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-            } else if (dark) darkColorScheme() else lightColorScheme()
-            MaterialTheme(colors) { App() }
+            MaterialTheme(if (isSystemInDarkTheme()) Dark else Light) { App() }
         }
     }
 }
@@ -103,10 +107,14 @@ class MainActivity : ComponentActivity() {
             Button(add, Modifier.fillMaxWidth()) { Text("Добавить блюдо") }
         }
         items(shown, key = { it.id }) { d ->
-            Card({ open(d.id) }, Modifier.fillMaxWidth()) {
+            val photo = d.photos.lines().firstOrNull { it.isNotBlank() }
+            Card({ open(d.id) }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant)) {
+                if (photo != null) AsyncImage(File(photo), null, Modifier.fillMaxWidth().height(170.dp), contentScale = ContentScale.Crop)
                 Column(Modifier.padding(16.dp)) {
                     Text(d.name, style = MaterialTheme.typography.titleMedium)
-                    Text("${d.category} • ${d.timing} • ${d.station}")
+                    Text(d.category, style = MaterialTheme.typography.bodySmall)
+                    if (d.timing.isNotBlank() || d.station.isNotBlank())
+                        Text("${d.timing}  ·  ${d.station}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -119,7 +127,14 @@ class MainActivity : ComponentActivity() {
         Text(d.name, style = MaterialTheme.typography.headlineMedium)
         Text(d.category)
         Photos(d.photos)
-        Dish.labels.zip(d.fields()).drop(1).filter { it.second.isNotBlank() }.forEach { (label, value) ->
+        if (d.timing.isNotBlank() || d.station.isNotBlank())
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Тайминг: ${d.timing}", style = MaterialTheme.typography.titleMedium)
+                    Text("Выдача: ${d.station}", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        Dish.labels.zip(d.fields()).drop(3).filter { it.second.isNotBlank() }.forEach { (label, value) ->
             Column { Text(label, color = MaterialTheme.colorScheme.primary); Text(value) }
         }
         Button(edit) { Text("Редактировать") }
@@ -158,9 +173,13 @@ class MainActivity : ComponentActivity() {
         }
         Photos(photos)
         OutlinedButton({ pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Добавить фото") }
-        Dish.labels.forEachIndexed { i, label ->
-            OutlinedTextField(f[i], { f[i] = it }, Modifier.fillMaxWidth(), label = { Text(label) })
-        }
+        var more by rememberSaveable { mutableStateOf(f.drop(6).any { it.isNotBlank() }) }
+        Fld(f, 0)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Fld(f, 1, Modifier.weight(1f)); Fld(f, 2, Modifier.weight(1f)) }
+        Fld(f, 3)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Fld(f, 4, Modifier.weight(1f)); Fld(f, 5, Modifier.weight(1f)) }
+        TextButton({ more = !more }) { Text(if (more) "Скрыть" else "Ещё: вкус, рецепт, соусы, аллергены") }
+        if (more) (6..9).forEach { Fld(f, it) }
         Button({ save(Dish.of(id, category, f, photos)) }, Modifier.fillMaxWidth(), enabled = f[0].isNotBlank()) { Text("Сохранить") }
     }
     newCat?.let { n ->
@@ -169,3 +188,6 @@ class MainActivity : ComponentActivity() {
             title = { Text("Новая категория") }, text = { OutlinedTextField(n, { newCat = it }) })
     }
 }
+
+@Composable fun Fld(f: MutableList<String>, i: Int, m: Modifier = Modifier.fillMaxWidth()) =
+    OutlinedTextField(f[i], { f[i] = it }, m, label = { Text(Dish.labels[i]) })

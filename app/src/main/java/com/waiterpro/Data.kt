@@ -16,12 +16,12 @@ data class Dish(
     val recipe: String, val serving: String, val sauces: String, val allergens: String, val notes: String, val photos: String = ""
 ) {
     // порядок совпадает с labels: тайминг и место выдачи идут первыми
-    fun fields() = listOf(name, timing, station, ingredients, output, price, taste, recipe, serving, sauces, allergens, notes)
+    fun fields() = listOf(name, timing, station, ingredients, output, price, taste, recipe, sauces, allergens)
     companion object {
         val labels = listOf("Название", "Тайминг", "Место выдачи", "Состав", "Выход (г / мл)", "Цена", "Вкус",
-            "Приготовление / рецепт", "Подача", "Соусы и добавки", "Аллергены", "Заметки")
+            "Рецепт", "Соусы и добавки", "Аллергены")
         fun of(id: Long, c: String, f: List<String>, photos: String) =
-            Dish(id, c, f[0].trim(), f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], photos)
+            Dish(id, c, f[0].trim(), f[1], f[2], f[3], f[4], f[5], f[6], f[7], "", f[8], f[9], "", photos)
     }
 }
 
