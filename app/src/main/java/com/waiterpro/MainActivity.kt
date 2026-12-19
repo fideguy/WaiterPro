@@ -19,6 +19,8 @@ import androidx.activity.result.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.*
 import androidx.compose.ui.draw.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -64,7 +66,9 @@ class MainActivity : ComponentActivity() {
         NavHost(nav, "home", Modifier.padding(pad)) {
             val open = { id: Long -> nav.navigate("dish/$id") }
             val add = { nav.navigate("edit/0") }
-            composable("home") { Catalog("Waiter PRO", dishes, cats, true, open, add) }
+            composable("home") { Home { nav.navigate(it) } }
+            composable("rules") { Rules(vm) }
+            composable("orders") { Orders(vm) }
             composable("menu") { Catalog("Меню", dishes, cats, false, open, add) }
             composable("cards") { Cards(dishes, vm) }
             composable("tests") { Soon("Тестирование появится на этапе 5") }
@@ -256,5 +260,81 @@ fun deck(dishes: List<Dish>) = dishes.flatMap { d -> buildList {
         OutlinedButton({ imp.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Импорт меню из файла") }
         msg?.let { Text(it) }
         Text("При импорте блюда добавляются к текущим; совпадающие (категория и название) пропускаются.")
+    }
+}
+
+@Composable fun Home(go: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.spacedBy(16.dp)) {
+        Text("Waiter PRO", style = MaterialTheme.typography.headlineMedium)
+        listOf("orders" to "Заказы", "rules" to "Правила").forEach { (r, t) ->
+            Card({ go(r) }, Modifier.fillMaxWidth().height(120.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
+                Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = androidx.compose.ui.Alignment.CenterStart) {
+                    Text(t, style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable fun Rules(vm: MenuViewModel) {
+    val cats by vm.ruleCats.collectAsState(); val rules by vm.rules.collectAsState()
+    var newCat by remember { mutableStateOf<String?>(null) }
+    var addTo by remember { mutableStateOf<String?>(null) }
+    var text by remember { mutableStateOf("") }
+    var del by remember { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("Правила", style = MaterialTheme.typography.headlineMedium)
+            Button({ newCat = "" }, Modifier.fillMaxWidth()) { Text("Добавить категорию") }
+        }
+        items(cats, key = { it }) { c ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                    Text(c, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    rules.filter { it.cat == c }.forEach { r ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(r.text, Modifier.weight(1f))
+                            IconButton({ vm.delRule(r) }) { Icon(Icons.Default.Close, "Удалить") }
+                        }
+                    }
+                    Row { TextButton({ addTo = c; text = "" }) { Text("+ Пункт") }; TextButton({ del = c }) { Text("Удалить категорию") } }
+                }
+            }
+        }
+    }
+    newCat?.let { n -> AlertDialog({ newCat = null }, { TextButton({ if (n.isNotBlank()) vm.addRuleCat(n.trim()); newCat = null }) { Text("Добавить") } },
+        title = { Text("Новая категория") }, text = { OutlinedTextField(n, { newCat = it }) }) }
+    addTo?.let { c -> AlertDialog({ addTo = null }, { TextButton({ if (text.isNotBlank()) vm.addRule(c, text.trim()); addTo = null }) { Text("Добавить") } },
+        title = { Text(c) }, text = { OutlinedTextField(text, { text = it }, minLines = 3) }) }
+    del?.let { c -> AlertDialog({ del = null }, { TextButton({ vm.delRuleCat(c); del = null }) { Text("Удалить") } },
+        dismissButton = { TextButton({ del = null }) { Text("Отмена") } }, title = { Text("Удалить «$c» со всеми пунктами?") }) }
+}
+
+@Composable fun Orders(vm: MenuViewModel) {
+    val orders by vm.orders.collectAsState()
+    var table by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    val quick = listOf("без лука", "без сахара", "без соли", "острое", "с собой", "срочно", "аллергия")
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Text("Заказы", style = MaterialTheme.typography.headlineMedium)
+            OutlinedTextField(table, { table = it }, Modifier.fillMaxWidth(), label = { Text("Стол") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                quick.forEach { q -> AssistChip({ note = (note + " " + q).trim() }, { Text(q) }) }
+            }
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Заказ / заметка") }, minLines = 3)
+            Button({ vm.addOrder(table.trim(), note.trim()); note = "" }, Modifier.fillMaxWidth(), enabled = table.isNotBlank() || note.isNotBlank()) { Text("Добавить") }
+            TextButton({ vm.clearDone() }) { Text("Очистить выполненные") }
+        }
+        items(orders, key = { it.id }) { o ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(o.done, { vm.toggleOrder(o) })
+                    Column(Modifier.weight(1f)) { Text("Стол ${o.tbl}", style = MaterialTheme.typography.titleMedium); Text(o.note) }
+                    IconButton({ vm.delOrder(o) }) { Icon(Icons.Default.Close, "Удалить") }
+                }
+            }
+        }
     }
 }

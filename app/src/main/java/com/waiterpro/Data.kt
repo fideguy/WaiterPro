@@ -35,8 +35,18 @@ val defaultCategories = listOf("Завтраки (до 12:00)", "Салаты", 
     "Лимонады", "Чаи", "Молочные чаи", "Авторские чаи", "Прохладительные напитки", "Добавки (бар)")
 
 @Entity data class Category(@PrimaryKey val name: String)
+@Entity data class RuleCat(@PrimaryKey val name: String)
+@Entity data class Rule(@PrimaryKey(autoGenerate = true) val id: Long = 0, val cat: String, val text: String)
+@Entity data class OrderNote(@PrimaryKey(autoGenerate = true) val id: Long = 0, val tbl: String, val note: String, val done: Boolean, val time: Long)
 @Entity data class CardProgress(@PrimaryKey val cid: String, val due: Long, val gap: Int, val misses: Int)
 
+val M23 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `RuleCat` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `Rule` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cat` TEXT NOT NULL, `text` TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `OrderNote` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `tbl` TEXT NOT NULL, `note` TEXT NOT NULL, `done` INTEGER NOT NULL, `time` INTEGER NOT NULL)")
+    }
+}
 val M12 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS `CardProgress` (`cid` TEXT NOT NULL, `due` INTEGER NOT NULL, `gap` INTEGER NOT NULL, `misses` INTEGER NOT NULL, PRIMARY KEY(`cid`))")
@@ -49,6 +59,17 @@ val M12 = object : Migration(1, 2) {
     @Upsert suspend fun addCat(c: Category)
     @Upsert suspend fun save(d: Dish)
     @Delete suspend fun delete(d: Dish)
+    @Query("SELECT * FROM RuleCat ORDER BY rowid") fun ruleCats(): Flow<List<RuleCat>>
+    @Upsert suspend fun addRuleCat(c: RuleCat)
+    @Delete suspend fun delRuleCat(c: RuleCat)
+    @Query("DELETE FROM Rule WHERE cat = :c") suspend fun delRulesOf(c: String)
+    @Query("SELECT * FROM Rule ORDER BY id") fun rules(): Flow<List<Rule>>
+    @Upsert suspend fun saveRule(r: Rule)
+    @Delete suspend fun delRule(r: Rule)
+    @Query("SELECT * FROM OrderNote ORDER BY id DESC") fun orders(): Flow<List<OrderNote>>
+    @Upsert suspend fun saveOrder(o: OrderNote)
+    @Delete suspend fun delOrder(o: OrderNote)
+    @Query("DELETE FROM OrderNote WHERE done = 1") suspend fun clearDone()
     @Query("SELECT * FROM CardProgress") fun progress(): Flow<List<CardProgress>>
     @Upsert suspend fun setProgress(p: CardProgress)
     @Query("SELECT * FROM Dish") suspend fun dishesNow(): List<Dish>
@@ -56,18 +77,29 @@ val M12 = object : Migration(1, 2) {
     @Query("DELETE FROM CardProgress WHERE cid LIKE :p") suspend fun dropProgress(p: String)
 }
 
-@Database(entities = [Dish::class, Category::class, CardProgress::class], version = 2, exportSchema = false)
+@Database(entities = [Dish::class, Category::class, CardProgress::class, RuleCat::class, Rule::class, OrderNote::class], version = 3, exportSchema = false)
 abstract class Db : RoomDatabase() { abstract fun dishes(): DishDao }
 
 class MenuViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = Room.databaseBuilder(app, Db::class.java, "waiter.db")
-        .addMigrations(M12).addCallback(object : RoomDatabase.Callback() {
+        .addMigrations(M12, M23).addCallback(object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 defaultCategories.forEach { db.execSQL("INSERT INTO Category(name) VALUES ('$it')") }
             }
         }).build().dishes()
     val categories = dao.cats().map { l -> l.map { it.name } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     fun addCategory(n: String) = viewModelScope.launch { dao.addCat(Category(n)) }
+    val ruleCats = dao.ruleCats().map { l -> l.map { it.name } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val rules = dao.rules().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val orders = dao.orders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    fun addRuleCat(n: String) = viewModelScope.launch { dao.addRuleCat(RuleCat(n)) }
+    fun delRuleCat(n: String) = viewModelScope.launch { dao.delRulesOf(n); dao.delRuleCat(RuleCat(n)) }
+    fun addRule(c: String, t: String) = viewModelScope.launch { dao.saveRule(Rule(cat = c, text = t)) }
+    fun delRule(r: Rule) = viewModelScope.launch { dao.delRule(r) }
+    fun addOrder(t: String, n: String) = viewModelScope.launch { dao.saveOrder(OrderNote(tbl = t, note = n, done = false, time = System.currentTimeMillis())) }
+    fun toggleOrder(o: OrderNote) = viewModelScope.launch { dao.saveOrder(o.copy(done = !o.done)) }
+    fun delOrder(o: OrderNote) = viewModelScope.launch { dao.delOrder(o) }
+    fun clearDone() = viewModelScope.launch { dao.clearDone() }
     val progress = dao.progress().map { l -> l.associateBy { it.cid } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val msg = MutableStateFlow<String?>(null)
     fun grade(cid: String, g: Int) = viewModelScope.launch {
